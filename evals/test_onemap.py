@@ -49,7 +49,7 @@ def test_cache_and_proxy_remain_distinct(tmp_path):
 
 
 def test_destination_resolves_from_cache_then_onemap(tmp_path):
-    """Any destination the buyer names is resolved: the cache first, then OneMap's top match, then cached."""
+    """A unique OneMap match is cached and can be reused offline."""
     csv = tmp_path / "rows.csv"
     csv.write_text("month,town,flat_type,block,street_name,storey_range,floor_area_sqm,flat_model,"
                    "lease_commence_date,remaining_lease,resale_price\n"

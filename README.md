@@ -33,8 +33,19 @@ docker compose down
 2. Describe the search in your own words, then select **Run research**. One brief can combine a budget, a commute limit, grant questions and a loan estimate. The **Try an example** chips only fill the box, so you can edit them first.
 3. Read **How the assistant is handling your request**. It shows the interpreted request (with the facts still needed for grants), the research plan as step cards, the six agents and whether each has run, and a Perceive → Reason → Human → Action → Report → Learn timeline.
 4. Answer the human-in-the-loop gates as they appear. At the plan gate, **Run with these filters** runs exactly the values on screen. Clarification asks only for the facts still missing and shows what was already understood.
+   When OneMap returns multiple distinct places, choose an address before research starts. Nothing is preselected. Cancelling produces no route, and choosing an address does not make it another buyer's default.
 5. Read the **Answer** first (for a commute brief, which sampled routes met your limit), then use **Refine this search** to ask a follow-up such as "What about Woodlands instead?". Your approved filters and household details carry forward, and the plan gate states what changed and what was kept. The Grants tab has **Add household details** to re-run the screening, and a search with no matches offers to raise the budget or widen the date range.
 6. Read the result tabs: **Report** (cited Markdown, downloadable), **Market** (price bands in shortlist order, price against commute), **Grants and loan** (the agents' screening plus a calculator that shows the grant results, every step of the loan working and how the price is funded) and **Agent trace** (intent, plan, model calls, tokens, guard events, evidence).
+
+### Offline commute walkthrough
+
+From the repository root, with the project and UI dependencies installed:
+
+```bash
+python -m streamlit run scripts/demo_destination.py
+```
+
+The demo uses the real workflow and address picker, an isolated temporary database, and two synthetic OneMap responses. Select **2 SAMPLE ROAD** to see a simulated **37 min** journey. Restart and choose **1 SAMPLE ROAD** for **14 min**, or cancel without running any route. No account, API key, transaction download or network service is needed. These values are demonstration data, not real transit estimates.
 
 ## Run locally without Docker
 
@@ -67,7 +78,9 @@ Copy `.env.example` to `.env` and set `GOOGLE_API_KEY` with a course project key
 python -m hdb_advisor '4-room under 600k, commute within 45 min to NTU, and grants'
 ```
 
-For OneMap, set `ONEMAP_EMAIL` and `ONEMAP_PASSWORD` in `.env`. The code requests and renews the 3-day API token itself. The buyer chooses the commute destination (an address, postal code, building or MRT station). The intake reads it from the brief, OneMap resolves it to its top search match, and the plan gate shows the matched address so the buyer can correct it. Resolved destinations and their routes are cached in `data/hdb.db`; the bundle already holds NTU North Spine and Raffles Place MRT, so those work offline. The regular weekday cache uses 08:00 Singapore time with the exact date shown in reports. [OneMap search](https://www.onemap.gov.sg/apidocs/search), [OneMap routing](https://www.onemap.gov.sg/apidocs/routing)
+For OneMap, set `ONEMAP_EMAIL` and `ONEMAP_PASSWORD` in `.env`. The buyer can enter an address, postal code, building or MRT station. A station search can resolve to the station rather than stopping at a list of its exits; asking for a particular exit still targets that exit. Different nearby places are not automatically interchangeable. When a search really could mean two places, the buyer chooses. Follow-ups in the same conversation keep that address until the destination changes or is cleared; the choice does not become another buyer’s default.
+
+The submission bundle includes cached routes to NTU North Spine and Raffles Place MRT in `data/hdb.db`. To discard stale **name aliases** from an older version, stop the app and back up the database first. From the project directory, run `sqlite3 data/hdb.db 'DELETE FROM destination_cache;'`. This clears **all** saved name lookups (including offline ones); it does not delete transactions, anchors or cached routes. Uncached names need OneMap online to resolve again. The weekday route cache uses 08:00 Singapore time with the exact date shown in reports. [OneMap search](https://www.onemap.gov.sg/apidocs/search), [OneMap routing](https://www.onemap.gov.sg/apidocs/routing)
 
 ```bash
 python -m scripts.onemap_cache --limit 20 --destination 'Raffles Place MRT' \

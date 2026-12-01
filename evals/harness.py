@@ -15,7 +15,8 @@ def config_for(scenario_id):
 
 
 DEFAULT_DECISIONS = {"confirm_plan": {"action": "approve"}, "clarify": {"action": "skip"},
-                     "refresh_data": {"action": "skip"}, "approve_output": {"action": "reject"}}
+                     "refresh_data": {"action": "skip"}, "choose_destination": {"action": "cancel"},
+                     "approve_output": {"action": "reject"}}
 
 
 def run(app, brief, scenario_id, *, guarded=True, decisions=None, save=False, config=None):

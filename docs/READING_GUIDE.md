@@ -12,7 +12,7 @@ Keep the [architecture document](AGENT_ARCHITECTURE.md) open as your map while y
 2. Run the **All-in-one** example. Approve the plan, then click through every tab, including **Agent trace**.
 3. Read [AGENT_ARCHITECTURE.md](AGENT_ARCHITECTURE.md), especially the workflow diagram (section 2) and the node table (section 3).
 
-**Check yourself:** can you name the four points where the app stops and waits for the buyer?
+**Check yourself:** can you name the five points where the app can stop and wait for the buyer?
 
 ---
 
@@ -53,7 +53,7 @@ Also open [`config/rules_2026-11-23.yaml`](../config/rules_2026-11-23.yaml) and 
 1. **Read from the bottom up.** The last ~30 lines (`add_edge` and `add_conditional_edges`) define the whole flow. Match each line with the diagram.
 2. **Read `prepare_turn`** to see what every new turn starts with, including follow-ups (`refine`) and form updates (`updates`).
 3. **Read the nodes in the order they run:**
-   `input_guard` → `intake` (and `with_destination`) → `router` → `route_after_classification` → `clarify` → `planner` → `confirm_plan` → `market` / `routes` / `policy` / `affordability` → `collect` → `writer` → `critic` → `approve_output` → `finish`
+   `input_guard` → `intake` (and `with_destination`) → `router` → `route_after_classification` → `clarify` → `planner` → `confirm_plan` → `choose_destination` (ambiguous commute only) → `market` / `routes` / `policy` / `affordability` → `collect` → `writer` → `critic` → `approve_output` → `finish`
 4. **Notice `assistant()`.** Every model call goes through it. It enforces the 10-call budget and falls back to the rule-based version when there is no model or a call fails.
 
 **Check yourself:** which three steps run in parallel, and why does `routes` have to wait for `market`?
@@ -113,7 +113,7 @@ Read section 8 of the [architecture document](AGENT_ARCHITECTURE.md) first: it m
 | Read | What it does |
 | --- | --- |
 | `execute`, `queue` | Runs and resumes the graph with `Command(resume=…)`, bound to the conversation that raised the decision |
-| `plan_gate`, `clarify_gate`, `output_gate`, `refresh_gate` | The four decision points as forms |
+| `plan_gate`, `clarify_gate`, `destination_gate`, `output_gate`, `refresh_gate` | The five decision points; the destination picker submits a candidate ID, not coordinates |
 | `handling_panel`, `timeline`, `agent_roster` | How the app shows which agents ran |
 | `calculator`, `follow_up` | Grants and loan calculator, and follow-up refinement |
 

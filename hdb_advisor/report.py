@@ -304,7 +304,10 @@ def render_report(state: AdvisorState) -> str:
     if state.get("intent") == "out_of_scope" and "direct_instruction" not in events:
         rows.extend(["", "Ask about registered HDB resale transactions, CPF housing grants, or an illustrative HDB loan."])
     destination = state.get("destination") or {}
-    if destination.get("query") and not destination.get("anchor_id"):
+    if destination.get("status") == "ambiguous":
+        rows.extend(["", f"OneMap returned multiple addresses for \"{destination['query']}\". "
+                     "No address was selected, so no commute was estimated."])
+    elif destination.get("query") and not destination.get("anchor_id"):
         reason = ("is not in the offline destination cache" if destination.get("status") == "offline_unknown"
                   else "was not found on OneMap")
         rows.extend(["", f"Commute destination \"{destination['query']}\" {reason}, so no commute was estimated. "

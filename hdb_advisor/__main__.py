@@ -23,8 +23,24 @@ from .state import BuyerProfile
 def decision_for(gate: dict, *, auto: bool) -> dict:
     kind = gate["type"]
     if auto:
+        if kind == "choose_destination":
+            print("Search cancelled: the destination has multiple matches. Run interactively to select an address.",
+                  file=sys.stderr)
         return {"action": {"refresh_data": "skip", "clarify": "skip",
-                           "confirm_plan": "approve", "approve_output": "reject"}[kind]}
+                           "confirm_plan": "approve", "choose_destination": "cancel", "approve_output": "reject"}[kind]}
+    if kind == "choose_destination":
+        choices = gate["candidates"]
+        print(f"Choose the address for {gate['query']}:", file=sys.stderr)
+        for number, c in enumerate(choices, 1):
+            where = c.get("address") or "Address not supplied"
+            print(f"  {number}. {c['label']} — {where} ({c['lat']}, {c['lon']})", file=sys.stderr)
+        while True:
+            value = input("Address number (or cancel): ").strip().lower()
+            if value == "cancel":
+                return {"action": "cancel"}
+            if value in {str(n) for n in range(1, len(choices) + 1)}:
+                return {"action": "select", "id": choices[int(value) - 1]["id"]}
+            print("Choose one of the displayed numbers, or cancel.", file=sys.stderr)
     print(f"\n{kind.replace('_', ' ').title()}", file=sys.stderr)
     for key, value in gate.items():
         if key not in {"type", "options"} and value:
@@ -109,9 +125,11 @@ def main():
                 brief = args.brief if args.brief is not None else input("Research brief: ")
                 if not brief.strip():
                     parser.error("Enter a research brief")
-                result = graph.invoke(prepare_turn(brief, save=args.save), config)
+                continuing = bool(args.thread and snapshot.values.get("last_profile"))
+                result = graph.invoke(prepare_turn(brief, save=args.save, refine=continuing), config)
             while result.get("__interrupt__"):
-                decision = decision_for(result["__interrupt__"][0].value, auto=args.auto)
+                gate = result["__interrupt__"][0].value
+                decision = decision_for(gate, auto=args.auto)
                 result = graph.invoke(Command(resume=decision), config)
         except (EOFError, KeyboardInterrupt):
             print(f"\nSession paused. Resume with --thread {thread} and the same --user.", file=sys.stderr)

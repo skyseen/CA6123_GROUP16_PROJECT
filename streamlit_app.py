@@ -1,7 +1,7 @@
 """Streamlit front end for the HDB Resale Research Advisor.
 
 It drives the same compiled LangGraph workflow as the CLI. Each node is streamed as it completes, and
-the four human-in-the-loop interrupts (refresh, clarify, confirm plan, approve output) are rendered
+the human-in-the-loop interrupts (refresh, clarify, confirm plan, choose destination, approve output) are rendered
 as forms that resume the graph with ``Command(resume=...)``.
 
 Run locally:   streamlit run streamlit_app.py
@@ -28,6 +28,7 @@ from langgraph.store.sqlite import SqliteStore
 from langgraph.types import Command
 
 from hdb_advisor.agents import TOWNS, GeminiAgents
+from hdb_advisor.destination_ui import destination_picker
 from hdb_advisor.graph import RECURSION_LIMIT, Settings, build_graph, prepare_turn
 from hdb_advisor.guards import inspect_input, redact
 from hdb_advisor.market import provenance
@@ -114,6 +115,7 @@ NODES = {
     "clarify": ("Human", "Clarification received"),
     "planner": ("Reason", "Planner agent chose the tools"),
     "confirm_plan": ("Human", "Plan decision recorded"),
+    "choose_destination": ("Human", "Commute destination decision recorded"),
     "market": ("Action", "Market tool queried registered transactions"),
     "routes": ("Action", "Commute tool estimated OneMap transit times"),
     "policy": ("Action", "Policy agent retrieved rules and assessed grants"),
@@ -621,6 +623,10 @@ def destination_note(values) -> str:
     found = values.get("destination") or {}
     if not found.get("query"):
         return ""
+    if found.get("status") == "ambiguous":
+        return (f"<div class='unknown'>OneMap returned {len(found['candidates'])} possible addresses for "
+                f"<b>{escape(found['query'])}</b>. Choose an address after confirming these filters. "
+                "No route has been calculated.</div>")
     if found.get("anchor_id"):
         where = escape(place_label(found["address"])) if found.get("address") else ""
         return f"<div class='matched' title='Matched on OneMap: {where}'>✓ {escape(found['label'])}</div>"
@@ -644,9 +650,13 @@ def plan_pipeline(values, gate) -> str:
     plan = values.get("plan") or []
     used = set(values.get("tool_steps") or [])
     finished = gate is None and bool(values.get("canonical_report"))
+    waiting_for_address = (gate is not None and gate["type"] in {"confirm_plan", "choose_destination"}
+                           and "market" in plan and (values.get("destination") or {}).get("status") == "ambiguous")
     items, number = [], 0
     for key, (title, detail) in PLAN_STEPS.items():
-        if key not in plan:
+        if key == "route" and waiting_for_address:
+            state, tag = "", "Waiting for your address"
+        elif key not in plan:
             state, tag = "off", "Not needed"
         elif values.get("cancelled"):
             state, tag = "off", "Cancelled"
@@ -715,7 +725,9 @@ def workflow_details(values, gate):
 
 def handling_panel(values, gate, *, title="How the assistant is handling your request"):
     with st.container(border=True):
-        st.markdown(f"<div style='font-weight:700'>{escape(title)}</div>" + handling_summary(values, gate),
+        show_destination = not gate or gate["type"] != "choose_destination"
+        st.markdown(f"<div style='font-weight:700'>{escape(title)}</div>"
+                    + handling_summary(values, gate, destination=show_destination),
                     unsafe_allow_html=True)
     workflow_details(values, gate)
 
@@ -970,6 +982,14 @@ def search_filter_inputs(current) -> dict:
             "destination": destination.strip() or None}
 
 
+def destination_gate(gate):
+    with st.container(border=True):
+        decision = destination_picker(gate)
+    if decision is not None:
+        queue(Command(resume=decision))
+        st.rerun()
+
+
 def output_gate(gate):
     issues = "".join(f"<li>{escape(issue)}</li>" for issue in gate.get("issues", []))
     body = (f"The Critic did not accept the generated summary, so it is left out:<ul>{issues}</ul>"
@@ -998,7 +1018,7 @@ def output_gate(gate):
 
 values = st.session_state.result
 if gate is not None:
-    {"refresh_data": refresh_gate, "clarify": clarify_gate, "confirm_plan": plan_gate,
+    {"refresh_data": refresh_gate, "clarify": clarify_gate, "confirm_plan": plan_gate, "choose_destination": destination_gate,
      "approve_output": output_gate}[gate["type"]](gate)
     if values and gate["type"] != "confirm_plan":
         handling_panel(values, gate)

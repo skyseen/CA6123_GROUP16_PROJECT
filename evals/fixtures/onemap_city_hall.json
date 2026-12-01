@@ -1,0 +1,81 @@
+{
+  "source": "https://github.com/ccw888/datasourcing/blob/4bf6933bb1c0d83a4b465b1c390af870604f9fdc/mrt_stations.ipynb",
+  "attribution": "Singapore Land Authority OneMap Search; search results archived in ccw888/datasourcing, December 2023.",
+  "data_licence": "https://www.onemap.gov.sg/legal/opendatalicence.html",
+  "recorded_query": "MRT STATION",
+  "provenance": "Subset of the published all_results notebook output (cell index 3, before cleaning). The notebook paginated /api/common/elastic/search with returnGeom=Y and getAddrDetails=Y. Of its 954 results, these are all six whose SEARCHVAL starts with CITY HALL MRT STATION, in original order with every field unchanged. The fixture is not a complete HTTP response or a recording of a City Hall-specific query.",
+  "records": [
+    {
+      "SEARCHVAL": "CITY HALL MRT STATION (EW13 / NS25)",
+      "BLK_NO": "150",
+      "ROAD_NAME": "NORTH BRIDGE ROAD",
+      "BUILDING": "CITY HALL MRT STATION (EW13 / NS25)",
+      "ADDRESS": "150 NORTH BRIDGE ROAD CITY HALL MRT STATION (EW13 / NS25) SINGAPORE 179100",
+      "POSTAL": "179100",
+      "X": "30144.2503791479",
+      "Y": "30591.9008128252",
+      "LATITUDE": "1.29293672227779",
+      "LONGITUDE": "103.852585580366"
+    },
+    {
+      "SEARCHVAL": "CITY HALL MRT STATION EXIT A",
+      "BLK_NO": "",
+      "ROAD_NAME": "NIL",
+      "BUILDING": "CITY HALL MRT STATION EXIT A",
+      "ADDRESS": "CITY HALL MRT STATION EXIT A",
+      "POSTAL": "NIL",
+      "X": "30192.7711374983",
+      "Y": "30624.6704453975",
+      "LATITUDE": "1.2932330759348",
+      "LONGITUDE": "103.853021562271"
+    },
+    {
+      "SEARCHVAL": "CITY HALL MRT STATION EXIT B",
+      "BLK_NO": "",
+      "ROAD_NAME": "NIL",
+      "BUILDING": "CITY HALL MRT STATION EXIT B",
+      "ADDRESS": "CITY HALL MRT STATION EXIT B",
+      "POSTAL": "NIL",
+      "X": "30073.6413478041",
+      "Y": "30610.8982403949",
+      "LATITUDE": "1.29310853308826",
+      "LONGITUDE": "103.851951129481"
+    },
+    {
+      "SEARCHVAL": "CITY HALL MRT STATION EXIT C",
+      "BLK_NO": "",
+      "ROAD_NAME": "NIL",
+      "BUILDING": "CITY HALL MRT STATION EXIT C",
+      "ADDRESS": "CITY HALL MRT STATION EXIT C",
+      "POSTAL": "NIL",
+      "X": "30188.7357796412",
+      "Y": "30604.089306118",
+      "LATITUDE": "1.29304694763879",
+      "LONGITUDE": "103.852985301431"
+    },
+    {
+      "SEARCHVAL": "CITY HALL MRT STATION EXIT D",
+      "BLK_NO": "",
+      "ROAD_NAME": "NIL",
+      "BUILDING": "CITY HALL MRT STATION EXIT D",
+      "ADDRESS": "CITY HALL MRT STATION EXIT D",
+      "POSTAL": "NIL",
+      "X": "30064.1163160084",
+      "Y": "30654.5545705445",
+      "LATITUDE": "1.29350334620272",
+      "LONGITUDE": "103.851865545882"
+    },
+    {
+      "SEARCHVAL": "CITY HALL MRT STATION",
+      "BLK_NO": "150",
+      "ROAD_NAME": "NORTH BRIDGE ROAD",
+      "BUILDING": "CITY HALL MRT STATION",
+      "ADDRESS": "150 NORTH BRIDGE ROAD CITY HALL MRT STATION SINGAPORE 179100",
+      "POSTAL": "179100",
+      "X": "30139.4703683555",
+      "Y": "30597.7816701867",
+      "LATITUDE": "1.29298990700923",
+      "LONGITUDE": "103.852542630339"
+    }
+  ]
+}

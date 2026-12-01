@@ -1,6 +1,6 @@
 # HDB Resale Research Advisor: agent architecture
 
-The buyer talks to **one assistant**. Behind it, a LangGraph `StateGraph` runs **six model-backed agents**, **deterministic tools** for every figure, **four human-in-the-loop gates**, and layered **guardrails**. The agents interpret, plan, explain and check. They never produce a price, a grant amount, a loan figure or a commute time themselves. Those come only from tools.
+The buyer talks to **one assistant**. Behind it, a LangGraph `StateGraph` runs **six model-backed agents**, **deterministic tools** for every figure, **five human-in-the-loop gates**, and layered **guardrails**. The agents interpret, plan, explain and check. They never produce a price, a grant amount, a loan figure or a commute time themselves. Those come only from tools.
 
 > Source of truth: [`hdb_advisor/graph.py`](../hdb_advisor/graph.py). The diagram and tables below mirror its nodes and edges.
 > To study the code step by step, follow the [reading guide](READING_GUIDE.md).
@@ -36,6 +36,11 @@ flowchart TD
     router --> planner[planner<br/>AGENT: steps from market, route, grants, afford, report]
     planner --> confirm_plan{{confirm_plan<br/>HUMAN: run, edit filters and household, cancel}}
     confirm_plan -->|cancel| finish
+    confirm_plan -->|ambiguous commute only| choose_destination{{choose_destination<br/>HUMAN: choose exact address}}
+    choose_destination -->|cancel| finish
+    choose_destination -->|selected| market
+    choose_destination -->|selected| policy
+    choose_destination -->|selected| affordability
     confirm_plan --> market[market<br/>TOOL: SQLite transactions]
     confirm_plan --> policy[policy<br/>AGENT + TOOL: rules RAG, grant screening]
     confirm_plan --> affordability[affordability<br/>TOOL: HDB loan estimate]
@@ -58,7 +63,7 @@ flowchart TD
     class intake,router,planner,writer,critic agent
     class market,routes,affordability tool
     class policy agent
-    class refresh_gate,clarify,confirm_plan,approve_output human
+    class refresh_gate,clarify,confirm_plan,choose_destination,approve_output human
 ```
 
 Key properties:
@@ -81,6 +86,7 @@ Key properties:
 | `clarify` | Human | Ask only for missing facts and show what is already known | `brief`, `updates` |
 | `planner` | Agent | Choose steps; the intent constrains which steps are allowed; follow-ups keep earlier steps | `plan`, `rationale` |
 | `confirm_plan` | Human | Show the filters and household facts; run exactly the on-screen values, or cancel | `profile`, `plan`, `cancelled` |
+| `choose_destination` | Human | Check the chosen ID against the saved candidates; set the physical route endpoint without caching the ambiguous name | `profile.anchor_id`, `destination`, `plan` |
 | `market` | Tool | Parameterised read-only SQL over registered resale transactions; medians and quartiles per town | `market` |
 | `routes` | Tool | OneMap public-transport time, weekday 08:00, from one example block per town (cached) | `routes` |
 | `policy` | Agent + tool | Retrieve dated rule passages (agentic RAG), assess each grant, verify against the rule engine | `grants`, `evidence` |
@@ -120,7 +126,7 @@ All agents use Gemini (`gemini-3.5-flash-lite` by default) through structured ou
 | Tool | Source | Behaviour on failure |
 | --- | --- | --- |
 | `search_market` | `data/hdb.db` (`resale_tx`), read-only connection, parameterised SQL | Error message in the result; never raises into the graph |
-| `resolve_destination` | Destination cache, then OneMap search (top match), cached with the address | `not_found` or `offline_unknown`; no commute is estimated and the report says so |
+| `resolve_destination` | Check cached aliases, then distinguish physical places on the first OneMap search page. A station and its own nearby exits are not competing destinations for a station query; proximity alone does not merge unrelated buildings. | `ambiguous` pauses a market search; `not_found` or `offline_unknown` produces no commute estimate |
 | `route_to_anchor` | Route cache, then OneMap transit routing; straight-line proxy labelled "not a travel time" | `no_route` / `geocode_failed`; an ambiguous geocode is never guessed |
 | `retrieve_rules` | Chroma index of 12 dated sections from 6 HDB and CPF pages (local embeddings) | Empty result leads to "need more information" |
 | `evaluate_grants` | `config/rules_2026-11-23.yaml` (each value cites its source URL) | Missing facts listed by name; unclear cases referred to HDB |
@@ -155,9 +161,12 @@ All agents use Gemini (`gemini-3.5-flash-lite` by default) through structured ou
 | `refresh_data` | The source has newer data and the local copy is over 7 days old | Update now, or skip |
 | `clarify` | Low router confidence, a research request with no filters, or a loan request missing inputs | Answer the missing facts only (typed inputs), or skip |
 | `confirm_plan` | Any plan with a market search or grant screening | **Run with these filters** (exactly what is on screen, including household facts), or cancel |
+| `choose_destination` | An approved market search has multiple distinct destination candidates, including after a filter edit | Choose an address (no default) or cancel; the CLI auto mode cancels rather than guessing |
 | `approve_output` | The Critic still has issues after one rewrite, or the buyer asked to save | Approve the exact report, edit the summary and preview again, or reject |
 
 Interrupts use `langgraph.types.interrupt` and resume with `Command(resume=…)`. Each resume goes to the checkpoint that raised it, so switching profile never resumes another conversation's decision. In the UI, the calculator's **Use these details in the research** counts as approval for a household or loan-only change; a change to search filters still stops at `confirm_plan`.
+
+After a completed search, the thread checkpoint retains the resolved destination alongside the approved profile. A follow-up with the same destination reuses that endpoint without searching OneMap again. Editing the destination triggers a new lookup; clearing the commute removes the saved endpoint on completion. The selected point can be used for route caching, but an ambiguous name is never written as a shared alias for the chosen address.
 
 ---
 
@@ -199,7 +208,7 @@ The CA6123 material describes memory with Google ADK (sessions, state, in-memory
 | Agents | Structured outputs only; PII and call-limit middleware on the Policy agent; 10 model calls per request |
 | Numbers | All figures from tools; the Critic binds each one to its town and measure |
 | Honesty | Transactions are labelled as completed sales; commutes state their assumption; grants and loans say "illustrative, the HFE letter is official" |
-| Human | Four gates; exact-report approval; cancel produces no report |
+| Human | Five gates, including explicit address selection; exact-report approval; cancel produces no report |
 | Privacy | Destinations typed by buyers are scrubbed from the submission database; keys stay in `.env` |
 
 Evaluation (`evals/`): 44 labelled scenarios (functional, missing data, honesty, direct and indirect injection, PII, benign controls). Guarded: **44/44**. Baseline without guards: **26/44**. Plus 91 automated tests, including regression tests for each review finding.

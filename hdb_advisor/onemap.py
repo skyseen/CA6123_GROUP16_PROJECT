@@ -6,14 +6,16 @@ import re
 import sqlite3
 import time
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import date, timedelta
+from itertools import combinations
 from pathlib import Path
 
 import requests
 
 from .market import address_key, connect_readonly, singapore_today
 from .market import CACHE_SCHEMA
-from .state import Address, Destination, RouteResult
+from .state import Address, Destination, DestinationCandidate, RouteResult
 
 BASE = "https://www.onemap.gov.sg"
 SEARCH_URL = f"{BASE}/apidocs/search"
@@ -185,26 +187,114 @@ def destination_key(text: str) -> str:
 
 
 def set_anchor(db: Path, lat: float, lon: float, *, anchor_id: str, label: str, address: str | None = None,
-               aliases: tuple[str, ...] = ()) -> None:
-    """Store a commute destination and the phrasings that refer to it."""
+               aliases: tuple[str, ...] = (), cache_label: bool = True, collision_id: str | None = None) -> str:
+    """Store an endpoint and return its key. A reused postcode must not move an unrelated endpoint."""
     point({"LATITUDE": lat, "LONGITUDE": lon})
     with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
         for statement in CACHE_SCHEMA:
             conn.execute(statement)
         previous = conn.execute("SELECT lat, lon FROM anchors WHERE anchor_id=?", (anchor_id,)).fetchone()
+        if collision_id and previous and previous != (lat, lon):
+            anchor_id = collision_id
+            previous = conn.execute("SELECT lat, lon FROM anchors WHERE anchor_id=?", (anchor_id,)).fetchone()
         if previous and previous != (lat, lon):
             conn.execute("DELETE FROM route_cache WHERE anchor_id=?", (anchor_id,))
         conn.execute("INSERT OR REPLACE INTO anchors VALUES (?, ?, ?, ?)", (anchor_id, label, lat, lon))
-        for alias in {label, *aliases}:
+        for alias in (set(aliases) | ({label} if cache_label else set())):
             conn.execute("INSERT OR REPLACE INTO destination_cache VALUES (?, ?, ?)",
                          (destination_key(alias), anchor_id, address))
+    return anchor_id
+
+
+# Match whole station names, not buildings that happen to contain the station's name.
+STATION = re.compile(r"(?P<base>.+? (?:MRT|LRT))(?: STATION)?"
+                     r"(?P<codes>(?: [A-Z]{1,3}[0-9]{1,2}[A-Z]?)*)"
+                     r"(?: EXIT (?P<exit>[A-Z0-9]+))?")
+STATION_RADIUS_KM = 0.4
+
+
+@dataclass
+class _SearchHit:
+    row: dict
+    coords: tuple[float, float]
+    name: str
+    station: re.Match | None
+
+    @property
+    def street(self) -> str:
+        block = str(self.row.get("BLK_NO") or "").strip().upper()
+        road = road_name(str(self.row.get("ROAD_NAME") or ""))
+        return f"{block} {road}" if block not in ("", "NIL") and road not in ("", "NIL") else ""
+
+
+def _group_stations(hits):
+    families = {}
+    for hit in hits:
+        if hit.station:
+            families.setdefault(hit.station["base"], []).append(hit)
+    representatives = {}
+    for base, family in families.items():
+        # Prefer the plain station, then the interchange record, ahead of a single-line alias.
+        anchors = [hit for hit in family if not hit.station["exit"]]
+        if anchors:
+            anchor = min(anchors, key=lambda h: (bool(h.station["codes"]), -len(h.station["codes"].split()),
+                                                  h.name, h.coords))
+            if all(km_between(hit.coords, anchor.coords) <= STATION_RADIUS_KM for hit in family):
+                representatives[base] = anchor
+    return [representatives.get(hit.station["base"], hit) if hit.station else hit for hit in hits]
+
+
+def _postal_hits(postal, hits):
+    hits = [hit for hit in hits if str(hit.row.get("POSTAL") or "").strip() == postal]
+    if (len(hits) > 1 and hits[0].street and all(hit.street == hits[0].street for hit in hits)
+            and all(km_between(a.coords, b.coords) <= SAME_BUILDING_KM for a, b in combinations(hits, 2))):
+        return [next((hit for hit in hits if road_name(hit.name) == hit.street), hits[0])]
+    return hits
+
+
+def _destination_candidates(text, results):
+    hits = []
+    for row in results:
+        try:
+            coords = point(row)
+        except (ValueError, TypeError, KeyError):
+            continue
+        name = destination_key(row.get("SEARCHVAL") or "")
+        hits.append(_SearchHit(row, coords, name, STATION.fullmatch(name)))
+
+    key = destination_key(text)
+    postal = re.fullmatch(r"(?:SINGAPORE )?([0-9]{6})", key)
+    exit_query = re.fullmatch(r"(?:(.+) )?EXIT ([A-Z0-9]+)", key)
+    station_query = STATION.fullmatch(key)
+    if postal:
+        hits = _postal_hits(postal[1], hits)
+    elif exit_query:
+        # A requested entrance is itself the endpoint, not an alias for the station.
+        prefix, exit_id = exit_query.groups()
+        requested_base = station_query["base"] if station_query else prefix
+        hits = [h for h in hits if h.name == key or
+                (h.station and h.station["exit"] == exit_id and
+                 (not prefix or requested_base in (h.station["base"], h.station["base"].rsplit(" ", 1)[0])))]
+    elif station_query:
+        hits = [h for h in hits if h.station and h.station["base"] == station_query["base"]]
+        hits = _group_stations(hits) if any(not h.station["exit"] for h in hits) else []
+    else:
+        exact = [h for h in hits if key in (h.name, destination_key(h.row.get("ADDRESS") or ""))]
+        hits = _group_stations(exact or hits)
+
+    distinct = {}
+    for hit in hits:
+        row = hit.row
+        candidate = DestinationCandidate(label=place_label(row.get("SEARCHVAL") or text), address=row.get("ADDRESS"),
+                                         lat=hit.coords[0], lon=hit.coords[1],
+                                         postal=str(row.get("POSTAL") or "") or None)
+        distinct.setdefault(candidate_id(candidate), candidate)
+    return list(distinct.values())
 
 
 def resolve_destination(db: Path, text: str, client: OneMap | None) -> Destination:
-    """Turn the buyer's destination into coordinates: cache first, then OneMap's top search match.
-
-    The match is shown to the buyer at the plan gate, so a wrong guess is visible and editable.
-    """
+    """Reuse a cached match or inspect page one. Only cache a unique destination."""
     key = destination_key(text)
     result = Destination(query=text, status="offline_unknown" if client is None else "not_found")
     if not key:
@@ -219,18 +309,41 @@ def resolve_destination(db: Path, text: str, client: OneMap | None) -> Destinati
                                address=row["address"])
         if client is None:
             return result
-        top = next(iter(client.search(text, max_pages=1)), None)
-        if top is None:
+        candidates = _destination_candidates(text, client.search(text, max_pages=1))
+        if not candidates:
             return result
-        lat, lon = point(top)
-        postal = str(top.get("POSTAL") or "")
-        suffix = postal if postal.isdigit() else hashlib.sha1(top.get("SEARCHVAL", key).encode()).hexdigest()[:10].upper()
-        anchor_id = f"DEST_{suffix}"
-        label = place_label(top.get("SEARCHVAL", text))
-        set_anchor(db, lat, lon, anchor_id=anchor_id, label=label, address=top.get("ADDRESS"), aliases=(text,))
-        return Destination(query=text, status="matched", anchor_id=anchor_id, label=label, address=top.get("ADDRESS"))
+        if len(candidates) > 1:
+            return Destination(query=text, status="ambiguous", candidates=candidates)
+
+        place = candidates[0]
+        physical_key = candidate_id(place)
+        preferred = f"DEST_{place.postal}" if (place.postal or "").isdigit() else physical_key
+        # Only the query was shown to have one result; its display name may be shared by other places.
+        anchor_id = set_anchor(db, place.lat, place.lon, anchor_id=preferred, label=place.label, address=place.address,
+                               aliases=(text,), cache_label=False, collision_id=physical_key)
+        return Destination(query=text, status="matched", anchor_id=anchor_id, label=place.label, address=place.address)
     except (OneMapError, sqlite3.Error, ValueError, TypeError, KeyError):
         return result
+
+
+def candidate_id(candidate: DestinationCandidate) -> str:
+    """A route key for a physical place, not for an ambiguous name or a shared postal code."""
+    address = " ".join((candidate.address or "").casefold().split())
+    identity = f"{address}|{candidate.lat!r}|{candidate.lon!r}"
+    return "POINT_" + hashlib.sha256(identity.encode()).hexdigest()[:24].upper()
+
+
+def select_destination(db: Path, pending: Destination, choice: str | None) -> Destination | None:
+    """Only select from the saved list; never assign the user's choice to a global name."""
+    if pending.status != "ambiguous":
+        return None
+    selected = next((c for c in pending.candidates if candidate_id(c) == choice), None)
+    if selected is None:
+        return None
+    anchor = candidate_id(selected)
+    set_anchor(db, selected.lat, selected.lon, anchor_id=anchor, label=selected.label, cache_label=False)
+    return Destination(query=pending.query, status="matched", anchor_id=anchor,
+                       label=selected.label, address=selected.address)
 
 
 def anchor_label(db: Path, anchor: str) -> str:
